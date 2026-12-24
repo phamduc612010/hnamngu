@@ -10,7 +10,7 @@ jobs:
     runs-on: macos-latest
     defaults:
       run:
-        
+        working-directory: zypher_cheat
 
     steps:
       - name: Checkout
