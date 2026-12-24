@@ -1,0 +1,50 @@
+name: Build Zypher Cheat Unsigned IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  build:
+    runs-on: macos-latest
+    defaults:
+      run:
+        
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build unsigned archive
+        run: |
+          SCHEME=$(xcodebuild -list -project ThreeOneOSFive.xcodeproj | awk '/Schemes:/{flag=1;next}/^$/{flag=0}flag' | sed 's/^[[:space:]]*//' | head -n 1)
+          echo "Using scheme: ${SCHEME:-ThreeOneOSFive}"
+          xcodebuild archive \
+            -project ThreeOneOSFive.xcodeproj \
+            -scheme "${SCHEME:-ThreeOneOSFive}" \
+            -configuration Release \
+            -sdk iphoneos \
+            -archivePath "$RUNNER_TEMP/app.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            AD_HOC_CODE_SIGNING_ALLOWED=NO
+
+      - name: Package unsigned IPA
+        run: |
+          APP_PATH=$(find "$RUNNER_TEMP/app.xcarchive/Products/Applications" -maxdepth 1 -type d -name "*.app" | head -n 1)
+          test -d "$APP_PATH"
+          rm -rf "$RUNNER_TEMP/ipa_payload"
+          mkdir -p "$RUNNER_TEMP/ipa_payload/Payload"
+          cp -R "$APP_PATH" "$RUNNER_TEMP/ipa_payload/Payload/"
+          (
+            cd "$RUNNER_TEMP/ipa_payload"
+            zip -qry "$GITHUB_WORKSPACE/zypher-cheat-unsigned.ipa" Payload
+          )
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: zypher-cheat-unsigned-ipa
+          path: zypher-cheat-unsigned.ipa
