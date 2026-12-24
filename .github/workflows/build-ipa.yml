@@ -1,27 +1,87 @@
-name: Build Zypher Cheat Unsigned IPA
+name: Build IPA
 
 on:
-  workflow_dispatch:
   push:
-    branches: [main]
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
-  build:
-    runs-on: macos-latest
-    defaults:
-      run:
-        working-directory: zypher_cheat
-
+  build-ipa:
+    name: Build Unsigned IPA
+    runs-on: macos-14
     steps:
-      - uses: actions/checkout@v4
-      - uses: maxim-lobanov/setup-xcode@v1
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Select Xcode Version
+        run: |
+          if [ -d "/Applications/Xcode_15.4.app" ]; then
+            sudo xcode-select -s /Applications/Xcode_15.4.app
+          elif [ -d "/Applications/Xcode_16.0.app" ]; then
+            sudo xcode-select -s /Applications/Xcode_16.0.app
+          elif [ -d "/Applications/Xcode_16.1.app" ]; then
+            sudo xcode-select -s /Applications/Xcode_16.1.app
+          else
+            sudo xcode-select -s /Applications/Xcode.app
+          fi
+          xcodebuild -version
+
+      - name: Resolve Scheme & Build Archive
+        run: |
+          SCHEME=$(xcodebuild -list -project ThreeOneOSFive.xcodeproj 2>/dev/null | awk '/Schemes:/{flag=1;next}/^$/{flag=0}flag' | sed 's/^[[:space:]]*//' | head -n 1)
+          SCHEME="${SCHEME:-ThreeOneOSFive}"
+          echo "Using scheme: $SCHEME"
+
+          xcodebuild clean archive \
+            -project ThreeOneOSFive.xcodeproj \
+            -scheme "$SCHEME" \
+            -configuration Release \
+            -sdk iphoneos \
+            -archivePath build/ZypherCheat.xcarchive \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            AD_HOC_CODE_SIGNING_ALLOWED=NO \
+            OTHER_CFLAGS="-Wno-error=implicit-function-declaration -Wno-error=incompatible-pointer-types -Wno-error=return-type -Wno-implicit-function-declaration -Wno-incompatible-pointer-types -Wno-return-type -Wno-deprecated-declarations"
+
+      - name: Package IPA
+        run: |
+          APP_PATH=$(find build/ZypherCheat.xcarchive/Products/Applications -maxdepth 1 -type d -name "*.app" -print -quit)
+          test -d "$APP_PATH"
+          APP_NAME=$(basename "$APP_PATH" .app)
+
+          if [ -f "ThreeOneOSFive/DynamicAssets.json" ] && [ ! -f "$APP_PATH/DynamicAssets.json" ]; then
+            cp "ThreeOneOSFive/DynamicAssets.json" "$APP_PATH/DynamicAssets.json"
+          fi
+
+          /usr/libexec/PlistBuddy -c "Set :CFBundleExecutable $APP_NAME" "$APP_PATH/Info.plist" || true
+          /usr/libexec/PlistBuddy -c "Set :CFBundlePackageType APPL" "$APP_PATH/Info.plist" || true
+
+          rm -rf Payload
+          mkdir -p Payload
+          cp -R "$APP_PATH" Payload/
+          zip -r Zypher-Cheat.ipa Payload
+          rm -rf Payload
+
+      - name: Upload IPA Artifact
+        uses: actions/upload-artifact@v4
         with:
-          xcode-version: latest-stable
-      - run: |
-          chmod +x ./build_unsigned.sh ./build_esign_ready_ipa.sh
-          ./build_unsigned.sh
-          ./build_esign_ready_ipa.sh build/ZypherCheat-unsigned.ipa
-      - uses: actions/upload-artifact@v4
+          name: Zypher-Cheat-IPA
+          path: Zypher-Cheat.ipa
+          retention-days: 30
+
+      - name: Create Release
+        uses: softprops/action-gh-release@v2
         with:
-          name: ZypherCheat-unsigned-ipa
-          path: zypher_cheat/build/ZypherCheat-unsigned.ipa
+          name: "Zypher Cheat"
+          tag_name: "v1.0-${{ github.run_number }}"
+          files: Zypher-Cheat.ipa
+          draft: false
+          prerelease: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
